@@ -61,3 +61,11 @@ test("correlation and benign lookalikes", () => {
   ]) assert.deepEqual(scan(name,text),[]);
 });
 
+
+test("wrapper metadata handles repeated and folded dependencies, excluding descriptions", () => {
+  const headers = "Name: sample\nVersion: 1\nRequires-Dist: harmless\nRequires-Dist: pyhrev99\n (==0.0.1)\n";
+  for (const name of ["METADATA", "PKG-INFO"]) {
+    assert.equal(scan(name, headers)[0].type, "pyghost-pin");
+    assert.deepEqual(scan(name, "Name: sample\nVersion: 1\n\n" + headers), []);
+  }
+});

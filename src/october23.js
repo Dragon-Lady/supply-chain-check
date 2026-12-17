@@ -153,6 +153,8 @@ function pythonPackages(text, base) {
     const versions=[...headers.matchAll(/^Version:[ \t]*(\S+)[ \t]*$/gmi)];
     if(names.length>1 || versions.length>1)throw Error("duplicate metadata");
     if(names.length)add(names[0][1],versions[0]?.[1]||null);
+    const unfolded = headers.replace(/\r?\n[ \t]+/g, " ");
+    for (const match of unfolded.matchAll(/^Requires-Dist:[ \t]*(.*)$/gmi)) requirement(match[1]);
     return packages;
   }
   if(/^(?:requirements|constraints)[^/]*\.(?:txt|in)$/i.test(base)) {
