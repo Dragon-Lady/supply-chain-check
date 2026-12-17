@@ -216,3 +216,16 @@ case-insensitive fake-font filename variants. Tensorlake dependency metadata
 has a 32 MiB inspection budget; named payload files retain their 2 MiB limit.
 Malformed incidental fixture/example manifests produce a visible scope notice;
 active manifests and malformed content mentioning Tensorlake remain incomplete.
+
+### PyGhost checks
+
+Scans cover the 13 listed Python releases, 12 published source archive
+checksums, and Python administrator or hosting hook markers. Checks read
+metadata and small local files without installing packages or importing
+build backends. The archive check hashes raw .tar.gz, .tgz and .body files
+within the 2 MiB inspection limit. A package reference or a cached file
+alone does not establish execution. If a build ran, isolate the host and
+review reachable credentials and bot access from a trusted system.
+
+Sources include [OX Security's investigation](https://www.ox.security/blog/pyghost-malicious-pypi-packages-backdoor-pyhost-cloud-for-a-telegram-bot-pushing-illegal-content/)
+and [OSV MAL-2026-22006](https://osv.dev/vulnerability/MAL-2026-22006).

@@ -1,6 +1,7 @@
 "use strict";
 // Offline, bounded inspection. Never import or execute inspected files.
 const fs = require("fs");
+const pyghost = require("./pyghost");
 const path = require("path");
 const {incidentalJson} = require("./metadata-scope");
 const SOURCES = {
@@ -21,7 +22,7 @@ const BAD_NPM = {
   "log-rotate-testmetest": ["1.0.1"]
 };
 const NPM_FILES = new Set(["package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"]);
-const PYTHON_FILES = new Set(["requirements.txt", "pyproject.toml", "uv.lock", "poetry.lock", "Pipfile.lock", "METADATA", "PKG-INFO"]);
+const PYTHON_FILES = new Set(["requirements.txt", "pyproject.toml", "uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "METADATA", "PKG-INFO"]);
 const CONTAINER_FILES = new Set(["Dockerfile", "compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml"]);
 const STARTUP_FILES = new Set(["cook.pth", "cook.py", "sitecustomize.py"]);
 const SERVICE_FILES = new Set(["net-health-checker.service", "pkg-runtime.service", "net-health-checker.sh", "com.user.net-health-checker.plist", "com.user.pkg-runtime.plist"]);
@@ -32,9 +33,12 @@ const DIGEST_PREFIXES = {"ghcr.io/berriai/litellm-database":"c00f9d92c427", "ghc
 const DIGEST = "1bbcb1443bc962e45f5aad53fe3d2c30600e0379715fb6c664cdd3ac126c339e";
 const within = (root, file) => { const relative = path.relative(path.resolve(root), path.resolve(file)); return relative === "" || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative)); };
 const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function isPythonMetadata(base) {
+  return PYTHON_FILES.has(base) || /^pylock(?:\.[\w-]+)?\.toml$/i.test(base) || /^(?:requirements|constraints)[^/]*\.(?:txt|in)$/i.test(base);
+}
 function candidate(file) {
   const base = path.basename(file);
-  return NPM_FILES.has(base) || PYTHON_FILES.has(base) || CONTAINER_FILES.has(base) || STARTUP_FILES.has(base) || SERVICE_FILES.has(base) || base === "binding.gyp" || base === "preinstall.js";
+  return pyghost.candidate(base) || NPM_FILES.has(base) || isPythonMetadata(base) || CONTAINER_FILES.has(base) || STARTUP_FILES.has(base) || SERVICE_FILES.has(base) || base === "binding.gyp" || base === "preinstall.js";
 }
 function finding(file, severity, type, message, source) {
   return {severity, type, path:file, message, evidence:{source, lastVerified:"2026-10-23", activation:"not-assessed"}};
@@ -42,7 +46,7 @@ function finding(file, severity, type, message, source) {
 function incomplete(file) {
   return finding(file, "medium", "october23-coverage-incomplete", "October 23 candidate inspection was incomplete (unreadable, malformed, linked, changed, or over budget). Content and error details are withheld.", SOURCES.worm);
 }
-function read(file, root) {
+function readBytes(file, root) {
   if (fs.lstatSync(file).isSymbolicLink()) throw Error("linked candidate");
   if (root && (!within(root, file) || (path.resolve(root) !== path.resolve(file) && !within(fs.realpathSync(root), fs.realpathSync(path.dirname(file)))))) throw Error("outside scope");
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
@@ -54,7 +58,7 @@ function read(file, root) {
     while (offset < buffer.length) { const n = fs.readSync(fd, buffer, offset, buffer.length-offset, offset); if (!n) throw Error("changed"); offset += n; }
     const after = fs.fstatSync(fd);
     if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) throw Error("changed");
-    return buffer.toString("utf8");
+    return buffer;
   } finally { fs.closeSync(fd); }
 }
 function npmMatches(text, base) {
@@ -133,13 +137,13 @@ function pythonPackages(text, base) {
   const packages=[];
   const add=(name,version,poetryArray=false)=>{
     name=String(name).toLowerCase().replace(/[-_.]+/g,"-");
-    if(["litellm","brotli","brotlicffi","pillow"].includes(name))packages.push({name,version,poetryArray});
+    if(["litellm","brotli","brotlicffi","pillow",...pyghost.names].includes(name))packages.push({name,version,poetryArray});
   };
   const requirement=line=>{
     const m=line.trim().match(/^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]\r\n]+\])?(?=\s|[<>=!~@(;#]|$)(.*)$/);
     if(!m)return;
     const spec=m[2].split(/[;#]/,1)[0].replace(/\s+--hash=.*$/,"").trim();
-    const pin=spec.match(/^\(?\s*==\s*([^\s(),]+)\s*\)?$/);
+    const pin=spec.match(/^\(?\s*={2,3}\s*([^\s(),]+)\s*\)?$/);
     add(m[1],pin?pin[1]:null);
   };
   if(base==="METADATA" || base==="PKG-INFO") {
@@ -151,7 +155,7 @@ function pythonPackages(text, base) {
     if(names.length)add(names[0][1],versions[0]?.[1]||null);
     return packages;
   }
-  if(base==="requirements.txt") {
+  if(/^(?:requirements|constraints)[^/]*\.(?:txt|in)$/i.test(base)) {
     for(const line of text.replace(/\\\r?\n/g," ").split(/\r?\n/))requirement(line);
     return packages;
   }
@@ -174,11 +178,16 @@ function pythonPackages(text, base) {
     if(statement.startsWith("[")) {finish();section=statement;continue;}
     const pair=tomlPair(statement);if(!pair)continue;
     const [key,value]=pair;
-    if(base==="pyproject.toml" && section==="[project]" && key==="dependencies") {
+    if (base==="pyproject.toml" && section==="[project]" && (key==="name" || key==="version")) {
+      if (key==="name") packageName=tomlString(value);
+      else packageVersion=tomlString(value);
+      continue;
+    }
+    if(base==="pyproject.toml" && ((section==="[project]" && key==="dependencies") || section==="[project.optional-dependencies]" || (section==="[build-system]" && key==="requires"))) {
       if(!value.startsWith("[") || !value.endsWith("]"))throw Error("dependency array required");
       for(const item of tomlParts(value.slice(1,-1),","))requirement(tomlString(item));
-    } else if(base==="pyproject.toml" && section==="[tool.poetry.dependencies]") {
-      if(!["litellm","brotli","brotlicffi","pillow"].includes(key.toLowerCase()))continue;
+    } else if(base==="pyproject.toml" && /^\[tool\.poetry(?:\.group\.[\w-]+)?\.dependencies\]$/.test(section)) {
+      if(!["litellm","brotli","brotlicffi","pillow",...pyghost.names].includes(key.toLowerCase()))continue;
       // Multiple Poetry constraints are unresolved here; keep scanning siblings.
       if(value.startsWith("[") && value.endsWith("]")) {add(key,null,true);continue;}
       let version=value;
@@ -192,7 +201,7 @@ function pythonPackages(text, base) {
       }
       const pin=tomlString(version).match(/^(?:==)?([^\s<>=!~^*,]+)$/);
       add(key,pin?pin[1]:null);
-    } else if(base!=="pyproject.toml" && section==="[[package]]") {
+    } else if(base!=="pyproject.toml" && (section==="[[package]]" || (base.startsWith("pylock") && section==="[[packages]]"))) {
       if(key==="name") {if(packageName)throw Error("duplicate name");packageName=tomlString(value);}
       if(key==="version") {if(packageVersion!==null)throw Error("duplicate version");packageVersion=tomlString(value);}
     }
@@ -238,7 +247,9 @@ function inspectFile(file, options={}) {
   const base=path.basename(file), out=[];
   const emit=(severity,type,message,source=SOURCES.worm)=>out.push(finding(file,severity,type,message,source));
   try {
-    const text=read(file,options.root);
+    const bytes=readBytes(file,options.root);
+    if (pyghost.candidate(base)) return pyghost.inspect(file, base, bytes);
+    const text=bytes.toString("utf8");
     if (NPM_FILES.has(base)) {
       try {
         for (const match of npmMatches(text,base)) emit("critical","testmetest-exact-version",`Exact dependency metadata matches the reported malicious release ${match}. ${ORDER}`);
@@ -248,8 +259,9 @@ function inspectFile(file, options={}) {
         else throw error;
       }
     }
-    if (PYTHON_FILES.has(base)) {
+    if (isPythonMetadata(base)) {
       const packages=pythonPackages(text,base);
+      out.push(...pyghost.metadata(file, text, packages));
       if(packages.some(p=>p.name==="litellm" && p.version==="1.107.0")) emit("critical","litellm-october-compromised-version",`LiteLLM 1.107.0 metadata matches the October 21 compromised release. ${LITELLM_ORDER}`,SOURCES.litellm);
       const seen=new Set();
       for(const item of packages) {
