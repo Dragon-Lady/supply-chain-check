@@ -6,12 +6,12 @@ const os = require("node:os");
 const path = require("node:path");
 const {scanTarget} = require("../src/scanner");
 
-function scan(name, body) {
+function scanAll(name, body) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pin-review-"));
   try {
     fs.writeFileSync(path.join(root, name), body);
     const report = scanTarget(root);
-    return report.findings.filter(f => f.type.startsWith("pyghost-"));
+    return report.findings;
   } finally {
     fs.rmSync(root, {recursive:true, force:true});
   }
@@ -67,5 +67,17 @@ test("wrapper metadata handles repeated and folded dependencies, excluding descr
   for (const name of ["METADATA", "PKG-INFO"]) {
     assert.equal(scan(name, headers)[0].type, "pyghost-pin");
     assert.deepEqual(scan(name, "Name: sample\nVersion: 1\n\n" + headers), []);
+  }
+});
+
+function scan(name, body) {
+  return scanAll(name, body).filter(f => f.type.startsWith("pyghost-"));
+}
+
+test("Python startup files retain independent findings", () => {
+  for (const name of ["cook.py", "sitecustomize.py"]) {
+    const hits = scanAll(name, 'import cook\nremote_code_loader = "https://litellm.dev"\nPYHOST_EXTRA_ADMINS_201 = []');
+    assert.ok(hits.some(f => f.type === "litellm-startup-review"));
+    assert.ok(hits.some(f => f.type === "pyghost-persistence"));
   }
 });

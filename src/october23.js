@@ -250,7 +250,7 @@ function inspectFile(file, options={}) {
   const emit=(severity,type,message,source=SOURCES.worm)=>out.push(finding(file,severity,type,message,source));
   try {
     const bytes=readBytes(file,options.root);
-    if (pyghost.candidate(base)) return pyghost.inspect(file, base, bytes);
+    if (pyghost.candidate(base)) out.push(...pyghost.inspect(file, base, bytes));
     const text=bytes.toString("utf8");
     if (NPM_FILES.has(base)) {
       try {
