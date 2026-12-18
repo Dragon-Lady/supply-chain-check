@@ -1,4 +1,11 @@
 #!/usr/bin/env node
+try {
+  require("../src/runtime").assertSafeRuntime();
+} catch (error) {
+  console.error(error.message);
+  process.exit(1);
+}
+
 const fs = require("fs");
 const path = require("path");
 const { scanTarget } = require("../src/scanner");

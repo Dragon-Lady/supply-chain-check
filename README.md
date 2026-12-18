@@ -1,5 +1,13 @@
 # supply-chain-check
 
+## Node.js runtime safety
+
+Use Node.js 22.23.4+, 24.22.1+, or 26.15.1+ within those supported major versions.
+Before scanning, the tool refuses Node.js 26 releases below 26.15.1 and
+prerelease builds of Node.js 26 and 27. Check with `node --version`.
+If the scan is refused, update Node.js and run it again. Updating the
+scanner alone cannot fix the [JSON parser vulnerability](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability).
+
 October 8 update: exact Tensorlake 0.5.144 package/payload checks and ordered
 token-monitor warnings are in the default scan. See the
 [dated evidence, limitations and inert test instructions](docs/advisory.md#tensorlake-response-update--2026-10-08).
