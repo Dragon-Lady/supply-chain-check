@@ -1,3 +1,5 @@
+require("./runtime").assertSafeRuntime();
+
 const fs = require("fs");
 const tensorlake = require("./tensorlake");
 const october23 = require("./october23");
